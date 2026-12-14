@@ -6106,5 +6106,67 @@ static struct msm_camera_i2c_reg_conf  s5k4ecgx_reset_touchaf[] = {
 };
 
 
+
+/*
+ * Tables required by the common s5k4ecgx driver's vendor-ID and
+ * flicker paths.  heatqlte's KitKat register set predates these; the
+ * definitions are taken from the GTE variant, whose sensor window
+ * setup matches heatqlte's (0x0A00 x 0x0780 input window).
+ */
+
+static struct msm_camera_i2c_reg_conf  s5k4ecgx_vendor_id_read_prep[] = {
+// OTP read mode
+{0x0028, 0xD000,},
+{0x002A, 0x0012,},
+{0x0F12, 0x0001,},
+{0x002A, 0x007A,},
+{0x0F12, 0x0000,},
+{0x002A, 0xA000,},
+{0x0F12, 0x0004,},
+{0x002A, 0xA002,},
+{0x0F12, 0x0006,}, // 6page_select
+{0x002A, 0xA000,},
+{0x0F12, 0x0001,}, // set read mode
+{0xFFFF, 0x0064,}, /*Delay 100ms*/
+{0x002C, 0xD000,},
+};
+
+static struct msm_camera_i2c_reg_conf  s5k4ecgx_anti_banding_50hz_auto[]=
+{
+{0x002A, 0x0F30,},
+{0x0F12, 0x0001,}, ///*AFC_D_ConvAccelerPower */
+{0x002A, 0x0F2A,},
+{0x0F12, 0x0000,}, ///*AFC_Default BIT[0] 1:60Hz 0:50Hz */
+};
+
+static struct msm_camera_i2c_reg_conf  s5k4ecgx_anti_banding_60hz_auto[]=
+{
+{0x002A, 0x0F30,},
+{0x0F12, 0x0001,}, ///*AFC_D_ConvAccelerPower */
+{0x002A, 0x0F2A,},
+{0x0F12, 0x0000,}, ///*AFC_Default BIT[0] 1:60Hz 0:50Hz */
+};
+
+static struct msm_camera_i2c_reg_conf  s5k4ecgx_fps_15[] = {
+{0xFCFC, 0xD000,},
+{0x0028, 0x7000,},
+{0x002A, 0x02B4,},
+{0x0F12, 0x0012,},
+{0x002A, 0x02BE,},
+{0x0F12, 0x0000,}, //REG_0TC_PCFG_usFrTimeType
+{0x0F12, 0x0001,}, //REG_0TC_PCFG_FrRateQualityType
+{0x0F12, 0x029A,}, //REG_0TC_PCFG_usMaxFrTimeMsecMult10 //029Ah:15fps
+{0x0F12, 0x029A,}, //REG_0TC_PCFG_usMinFrTimeMsecMult10 //029Ah:15fps
+{0x002A, 0x0266,},
+{0x0F12, 0x0000,}, //REG_TC_GP_ActivePrevConfig
+{0x002A, 0x026A,},
+{0x0F12, 0x0001,}, //REG_TC_GP_PrevOpenAfterChange
+{0x002A, 0x024E,},
+{0x0F12, 0x0001,}, //REG_TC_GP_NewConfigSync
+{0x002A, 0x0268,},
+{0x0F12, 0x0001,}, //REG_TC_GP_PrevConfigChanged
+};
+
+
 #endif
 
