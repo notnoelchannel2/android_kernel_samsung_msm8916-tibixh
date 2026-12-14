@@ -31,8 +31,6 @@ Copyright (C) 2012, Samsung Electronics. All rights reserved.
 */
 #include "ss_dsi_panel_S6E88A0_SS_WVGA.h"
 #include "ss_dsi_mdnie_S6E88A0_SS_WVGA.h"
-#include <linux/delay.h>
-#include <linux/mutex.h>
 
 /*
  * The panel only answers the B5/C8 NV reads once it has been woken up
@@ -106,15 +104,6 @@ static int mdss_panel_data_read_raw(struct mdss_dsi_ctrl_pdata *ctrl,
 			memcpy(buffer + total, ctrl->rx_buf.data, read_count);
 			total += read_count;
 			read_pos += read_count;
-		} else if (read_count <= 0) {
-			/*
-			 * The panel stopped answering (or the DSI rx failed).
-			 * Remaining chunks would only produce misaligned data,
-			 * give up now and let the caller validate the short read.
-			 */
-			pr_err("%s: read stalled after %d of %d bytes\n",
-				__func__, total, read_size);
-			break;
 		}
 
 		if (read_pos - startoffset >= read_size)
@@ -158,27 +147,10 @@ static int mdss_panel_on_post(struct mdss_dsi_ctrl_pdata *ctrl)
 	panel_woken = true;
 
 	/*
-	 * All NV reads below form one single multi-transaction sequence on
-	 * the shared DSI controller: key enables, reads, key disables. It
-	 * must not be interleaved with anything else. Brightness updates,
-	 * mdnie updates etc. run concurrently on other threads (especially
-	 * right after unblank: the fb thread, the auto-brightness HAL and
-	 * the LiveDisplay mdnie writer all fire within milliseconds) and
-	 * they all serialize on vdd->vdd_lock via mdss_samsung_send_cmd().
-	 *
-	 * If one of those transactions sneaks in between the read
-	 * transactions it toggles the test keys mid-session or disturbs
-	 * the panel's LP read state machine; the panel then answers the
-	 * remaining reads with zeros/garbage. The corrupt MTP data is
-	 * used to build every gamma table for the rest of the boot, which
-	 * is the intermittent "blue/dark screen" seen at boot.
-	 *
-	 * Hold vdd_lock for the entire session so nothing can interleave.
-	 * The read helpers themselves never take vdd_lock (they use
-	 * mdss_dsi_panel_cmds_send()/mdss_samsung_panel_cmd_read()
-	 * directly), so this can not deadlock.
+	 * Run all NV reads inside one single key session, MTP first,
+	 * exactly like the stock driver did: the panel stops answering
+	 * NV reads once the test keys have been disabled and re-enabled.
 	 */
-	mutex_lock(&vdd->vdd_lock);
 	mdss_dsi_set_tx_power_mode(1, &ctrl->panel_data);
 	mdss_dsi_panel_cmds_send(ctrl,
 		&vdd->dtsi_data[ctrl->ndx].level1_key_enable_tx_cmds[vdd->panel_revision]);
@@ -202,7 +174,6 @@ static int mdss_panel_on_post(struct mdss_dsi_ctrl_pdata *ctrl)
 	mdss_dsi_panel_cmds_send(ctrl,
 		&vdd->dtsi_data[ctrl->ndx].level1_key_disable_tx_cmds[vdd->panel_revision]);
 	mdss_dsi_set_tx_power_mode(0, &ctrl->panel_data);
-	mutex_unlock(&vdd->vdd_lock);
 
 	return true;
 }
@@ -244,9 +215,7 @@ static int mdss_manufacture_date_read(struct mdss_dsi_ctrl_pdata *ctrl)
 
 	/* Read mtp (B5h 24,25th) for manufacture date */
 	if (vdd->dtsi_data[ctrl->ndx].manufacture_date_rx_cmds[vdd->panel_revision].cmd_cnt) {
-		int expected =
-			vdd->dtsi_data[ctrl->ndx].manufacture_date_rx_cmds[vdd->panel_revision].read_size[0];
-		int got = mdss_panel_data_read_raw(ctrl,
+		mdss_panel_data_read_raw(ctrl,
 			&vdd->dtsi_data[ctrl->ndx].manufacture_date_rx_cmds[vdd->panel_revision],
 			date);
 
@@ -254,12 +223,6 @@ static int mdss_manufacture_date_read(struct mdss_dsi_ctrl_pdata *ctrl)
 		year += 2011; // 0 = 2011 year
 		month = date[0] & 0x0f;
 		day = date[1];
-
-		if (got != expected || month < 1 || month > 12 || day < 1 || day > 31) {
-			pr_err("%s DSI%d: manufacture date read corrupted (got %d of %d bytes, y/m/d %d/%d/%d), skipping\n",
-				__func__, ctrl->ndx, got, expected, year, month, day);
-			return false;
-		}
 
 		vdd->manufacture_date_dsi[ctrl->ndx] = year * 10000 + month * 100 + day;
 		vdd->manufacture_time_dsi[ctrl->ndx] = 0;
@@ -352,17 +315,9 @@ static int mdss_mdnie_read(struct mdss_dsi_ctrl_pdata *ctrl)
 	}
 
 	if (vdd->dtsi_data[ctrl->ndx].mdnie_read_rx_cmds[vdd->panel_revision].cmd_cnt) {
-		int expected =
-			vdd->dtsi_data[ctrl->ndx].mdnie_read_rx_cmds[vdd->panel_revision].read_size[0];
-		int got = mdss_panel_data_read_raw(ctrl,
+		mdss_panel_data_read_raw(ctrl,
 			&(vdd->dtsi_data[ctrl->ndx].mdnie_read_rx_cmds[vdd->panel_revision]),
 			x_y_location);
-
-		if (got != expected) {
-			pr_err("%s DSI%d: mdnie x/y read corrupted (got %d of %d bytes), skipping\n",
-				__func__, ctrl->ndx, got, expected);
-			return false;
-		}
 
 		vdd->mdnie_x[ctrl->ndx] = x_y_location[0] << 8 | x_y_location[1];	/* X */
 		vdd->mdnie_y[ctrl->ndx] = x_y_location[2] << 8 | x_y_location[3];	/* Y */
@@ -385,22 +340,9 @@ static int mdss_mdnie_read(struct mdss_dsi_ctrl_pdata *ctrl)
 	return true;
 }
 
-static int mdss_mtp_buffer_is_zero(const char *buffer, int size)
-{
-	int i;
-
-	for (i = 0; i < size; i++)
-		if (buffer[i] != 0)
-			return false;
-
-	return true;
-}
-
 static int mdss_samart_dimming_init(struct mdss_dsi_ctrl_pdata *ctrl)
 {
 	struct samsung_display_driver_data *vdd = check_valid_ctrl(ctrl);
-	int expected, got, attempt;
-	char *mtp_buffer;
 
 	if (IS_ERR_OR_NULL(vdd)) {
 		pr_err("%s: Invalid data ctrl : 0x%zx vdd : 0x%zx", __func__, (size_t)ctrl, (size_t)vdd);
@@ -418,50 +360,9 @@ static int mdss_samart_dimming_init(struct mdss_dsi_ctrl_pdata *ctrl)
 		pr_err("%s DSI%d error", __func__, ctrl->ndx);
 		return false;
 	} else {
-		mtp_buffer = vdd->smart_dimming_dsi[ctrl->ndx]->mtp_buffer;
-		expected = vdd->dtsi_data[ctrl->ndx].smart_dimming_mtp_rx_cmds[vdd->panel_revision].read_size[0];
-
-		/*
-		 * The MTP read is the basis for every gamma table used for
-		 * the rest of the boot. It must be complete and non-zero;
-		 * a read that returns fewer bytes than requested or all
-		 * zeros means the key session / read got disturbed (usually
-		 * by concurrent DSI traffic). Never initialize the smart
-		 * dimming tables from such data - the resulting gamma
-		 * commands would make the screen blue/dark until reboot.
-		 *
-		 * The caller holds vdd->vdd_lock for the whole session, so
-		 * a retry normally succeeds. Re-establish the test keys
-		 * between attempts: the panel stops answering NV reads once
-		 * the keys have been toggled.
-		 */
-		got = 0;
-		for (attempt = 0; attempt < 3; attempt++) {
-			if (attempt) {
-				mdss_dsi_panel_cmds_send(ctrl,
-					&vdd->dtsi_data[ctrl->ndx].level1_key_enable_tx_cmds[vdd->panel_revision]);
-				mdss_dsi_panel_cmds_send(ctrl,
-					&vdd->dtsi_data[ctrl->ndx].level2_key_enable_tx_cmds[vdd->panel_revision]);
-				msleep(10);
-			}
-
-			memset(mtp_buffer, 0x00, expected);
-			got = mdss_panel_data_read_raw(ctrl,
-				&(vdd->dtsi_data[ctrl->ndx].smart_dimming_mtp_rx_cmds[vdd->panel_revision]),
-				mtp_buffer);
-
-			if (got == expected && !mdss_mtp_buffer_is_zero(mtp_buffer, expected))
-				break;
-
-			pr_err("%s DSI%d MTP read corrupted (attempt %d: got %d of %d bytes), retrying\n",
-				__func__, ctrl->ndx, attempt + 1, got, expected);
-		}
-
-		if (got != expected || mdss_mtp_buffer_is_zero(mtp_buffer, expected)) {
-			pr_err("%s DSI%d: MTP read failed, smart dimming NOT initialized\n",
-				__func__, ctrl->ndx);
-			return false;
-		}
+		mdss_panel_data_read_raw(ctrl,
+			&(vdd->dtsi_data[ctrl->ndx].smart_dimming_mtp_rx_cmds[vdd->panel_revision]),
+			vdd->smart_dimming_dsi[ctrl->ndx]->mtp_buffer);
 
 		/* Initialize smart dimming related things here */
 		/* lux_tab setting for 350cd */
