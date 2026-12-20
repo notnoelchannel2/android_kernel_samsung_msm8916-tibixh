@@ -92,7 +92,8 @@
 		qcom,mdss-dsi-mdp-trigger = "none";
 		qcom,mdss-dsi-force-clk-lane-hs;
 		qcom,mdss-dsi-bl-pmic-control-type = "bl_ctrl_dcs";
-		qcom,mdss-dsi-reset-sequence = <1 5>, <0 1>, <1 10>;
+		samsung,mdss-power-on-reset-delay-us = <10000>;
+		qcom,mdss-dsi-reset-sequence = <1 5>, <0 10>, <1 10>;
 		qcom,mdss-pan-physical-width-dimension = <56>;
 		qcom,mdss-pan-physical-height-dimension = <94>;
 		qcom,mdss-dsi-lp11-init;
