@@ -17,7 +17,9 @@
 
 #include "sr130pc20.h"
 
-#ifdef CONFIG_MACH_MILLETVEWIFI_EUR_OPEN
+#ifdef CONFIG_SEC_HEAT_PROJECT
+#define REG_SET_FILE "sr130pc20_regs_heat.h"
+#elif defined(CONFIG_MACH_MILLETVEWIFI_EUR_OPEN)
 #define REG_SET_FILE "sr130pc20_yuv.h"
 #else
 #define REG_SET_FILE "sr130pc20_yuv_matisse.h"

@@ -23,6 +23,8 @@
 #include "s5k4ecgx_regs_gte.h"
 #elif defined(CONFIG_SEC_J1X_PROJECT)
 #include "s5k4ecgx_regs_j1x.h"
+#elif defined(CONFIG_SEC_HEAT_PROJECT)
+#include "s5k4ecgx_regs_heat.h"
 #else
 #include "s5k4ecgx_regs.h"
 #endif
@@ -84,7 +86,7 @@ static struct s5k4ecgx_ctrl s5k4ecgx_ctrl;
 extern uint16_t rear_vendor_id;
 #endif
 
-#if !defined(CONFIG_SEC_J1X_PROJECT)
+#if !defined(CONFIG_SEC_J1X_PROJECT) && !defined(CONFIG_SEC_HEAT_PROJECT)
 #define set_led_flash(x) do{}while(0)
 #endif
 
@@ -571,6 +573,25 @@ int32_t s5k4ecgx_set_iso(struct msm_sensor_ctrl_t *s_ctrl, int mode)
     int32_t rc = 0;
     CDBG("CAMSET -- iso is %d", mode);
 
+#ifdef CONFIG_SEC_HEAT_PROJECT
+    /* heatqlte's KitKat driver also updates the ISO enable bit. */
+    {
+        uint16_t value = 0;
+
+        S5K4ECGX_WRITE_ADDR(0x002C, 0x7000);
+        S5K4ECGX_WRITE_ADDR(0x002E, 0x04E6);
+        S5K4ECGX_READ_ADDR(0x0F12, &value);
+
+        S5K4ECGX_WRITE_ADDR(0x0028, 0x7000);
+        S5K4ECGX_WRITE_ADDR(0x002A, 0x04E6);
+        if (mode == CAMERA_ISO_MODE_AUTO)
+            value |= (0x1 << 5);
+        else
+            value &= ~(0x1 << 5);
+        S5K4ECGX_WRITE_ADDR(0x0F12, value);
+    }
+#endif
+
     switch (mode) {
         case CAMERA_ISO_MODE_AUTO:
             S5K4ECGX_WRITE_LIST(s5k4ecgx_ISO_Auto);
@@ -785,8 +806,17 @@ int32_t s5k4ecgx_set_touchaf_pos(struct msm_sensor_ctrl_t *s_ctrl,
     int x = info->value_1;
     int y = info->value_2;
 
+#ifdef CONFIG_SEC_HEAT_PROJECT
+    /*
+     * heatqlte's KitKat HAL does not pass the preview size for touch AF;
+     * stock heatqlte always used 640x480 here.
+     */
+    unsigned short previewWidth = 640;
+    unsigned short previewHeight = 480;
+#else
     unsigned short previewWidth = info->address;
     unsigned short previewHeight = info->value_3;
+#endif
 
     CDBG("s5k4ecgx_set_touchaf_pos (%d, %d) previewRes(%ux%u)",x, y, previewWidth, previewHeight);
 
@@ -1042,11 +1072,17 @@ int32_t s5k4ecgx_sensor_config(struct msm_sensor_ctrl_t *s_ctrl,
                 }
             }
 
+            /*
+             * heatqlte's camcorder burst already selects the final sensor
+             * output mode; the extra transition tables corrupt the stream.
+             */
+#ifndef CONFIG_SEC_HEAT_PROJECT
             if (s5k4ecgx_ctrl.op_mode == CAMERA_MODE_RECORDING) {
                     S5K4ECGX_WRITE_LIST(s5k4ecgx_preview_1280_960);
                     msleep(50);
                     S5K4ECGX_WRITE_LIST(s5k4ecgx_stop_stream);
             }
+#endif
 
             break;
         case CFG_SET_START_STREAM:
@@ -1063,11 +1099,18 @@ int32_t s5k4ecgx_sensor_config(struct msm_sensor_ctrl_t *s_ctrl,
                 S5K4ECGX_WRITE_LIST_BURST(s5k4ecgx_camcorder);
                 s5k4ecgx_set_exposure_camcorder(s_ctrl,s5k4ecgx_ctrl.settings.exposure);
 
+                /*
+                 * The heat camcorder table already configures the sensor
+                 * window and output size.  Rewriting a preview table here
+                 * makes the sensor output tiled/corrupted frames.
+                 */
+#ifndef CONFIG_SEC_HEAT_PROJECT
                 if (s5k4ecgx_ctrl.settings.resolution == MSM_SENSOR_RES_5) {
                     S5K4ECGX_WRITE_LIST(s5k4ecgx_preview_640_480);
                 } else {
                     S5K4ECGX_WRITE_LIST(s5k4ecgx_preview_1280_720);
                 }
+#endif
 
             } else if (s5k4ecgx_ctrl.op_mode == CAMERA_MODE_PREVIEW) {
                 CDBG("prev_mode = %d\n", s5k4ecgx_ctrl.prev_mode);
